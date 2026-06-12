@@ -1,0 +1,200 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+  codec:
+    max-in-memory-size: 1MB
+  cloud:
+    gateway:
+      httpclient:
+        max-initial-line-length: 8192
+      server:
+        webflux:
+          routes:
+            - id: auth-service
+              uri: ${SERVICES_AUTH_URL:http://auth-service:8081}
+              predicates:
+                - Path=/auth/**
+              filters:
+                - name: RequestRateLimiter
+                  args:
+                    redis-rate-limiter.replenishRate: 10
+                    redis-rate-limiter.burstCapacity: 20
+                    key-resolver: "#{@ipKeyResolver}"
+                - name: CircuitBreaker
+                  args:
+                    name: authCircuitBreaker
+                    fallbackUri: forward:/fallback/default
+
+            - id: profile-service
+              uri: ${SERVICES_PROFILE_URL:http://profile-service:8082}
+              predicates:
+                - Path=/profiles/**,/addresses/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: profileCircuitBreaker
+                    fallbackUri: forward:/fallback/default
+
+            - id: home-service
+              uri: ${SERVICES_STORE_URL:http://store-service:8083}
+              predicates:
+                - Path=/home/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: storeCircuitBreaker
+                    fallbackUri: forward:/fallback/default
+
+            - id: store-service
+              uri: ${SERVICES_STORE_URL:http://store-service:8083}
+              predicates:
+                - Path=/stores/**,/categories/**,/menu-items/**,/promos/**,/media/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: storeCircuitBreaker
+                    fallbackUri: forward:/fallback/default
+
+            - id: surprisebox-service
+              uri: ${SERVICES_SURPRISEBOX_URL:http://surprisebox-service:8084}
+              predicates:
+                - Path=/surprise-boxes/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: surpriseboxCircuitBreaker
+                    fallbackUri: forward:/fallback/default
+
+            - id: cart-service
+              uri: ${SERVICES_CART_URL:http://cart-service:8085}
+              predicates:
+                - Path=/cart/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: cartCircuitBreaker
+                    fallbackUri: forward:/fallback/default
+
+            - id: order-service
+              uri: ${SERVICES_ORDER_URL:http://order-service:8086}
+              predicates:
+                - Path=/orders/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: orderCircuitBreaker
+                    fallbackUri: forward:/fallback/default
+
+            - id: payment-service
+              uri: ${SERVICES_PAYMENT_URL:http://payment-service:8087}
+              predicates:
+                - Path=/payments/**,/payment-methods/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: paymentCircuitBreaker
+                    fallbackUri: forward:/fallback/default
+
+            - id: favorites-service
+              uri: ${SERVICES_FAVORITES_URL:http://favorites-service:8088}
+              predicates:
+                - Path=/favorites/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: favoritesCircuitBreaker
+                    fallbackUri: forward:/fallback/default
+
+jwt:
+  secret:
+    access: ${JWT_SECRET_ACCESS}
+
+internal:
+  service:
+    secret: ${INTERNAL_SERVICE_SECRET}
+
+cors:
+  allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
+
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        sliding-window-size: 10
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10000
+        permitted-number-of-calls-in-half-open-state: 3
+    instances:
+      authCircuitBreaker:
+        base-config: default
+      profileCircuitBreaker:
+        base-config: default
+      storeCircuitBreaker:
+        base-config: default
+      surpriseboxCircuitBreaker:
+        base-config: default
+      cartCircuitBreaker:
+        base-config: default
+      orderCircuitBreaker:
+        base-config: default
+      paymentCircuitBreaker:
+        base-config: default
+      favoritesCircuitBreaker:
+        base-config: default
+  # The Spring Cloud Gateway CircuitBreaker filter wraps each route in a
+  # Resilience4J TimeLimiter whose DEFAULT timeout is 1s. The order and payment
+  # write paths make a SYNCHRONOUS Stripe API round-trip (~0.6s alone, plus DB
+  # writes + outbox), which routinely exceeds 1s and tripped the breaker into a
+  # 503 fallback even though order-service completed the order successfully. We
+  # raise the default and give the Stripe-bound routes a generous budget so a
+  # slow-but-successful payment intent isn't misclassified as an outage.
+  timelimiter:
+    configs:
+      default:
+        timeout-duration: 4s
+        cancel-running-future: true
+    instances:
+      authCircuitBreaker:
+        base-config: default
+      profileCircuitBreaker:
+        base-config: default
+      storeCircuitBreaker:
+        base-config: default
+      surpriseboxCircuitBreaker:
+        base-config: default
+      cartCircuitBreaker:
+        base-config: default
+      favoritesCircuitBreaker:
+        base-config: default
+      orderCircuitBreaker:
+        timeout-duration: 10s
+        cancel-running-future: true
+      paymentCircuitBreaker:
+        timeout-duration: 10s
+        cancel-running-future: true
+
+management:
+  # Actuator on a dedicated port that docker-compose does not publish to the host.
+  # This makes /actuator/gateway/routes (full routing table) unreachable from outside
+  # the Docker network even if the JwtAuthenticationFilter is bypassed somehow.
+  # See docs/decisions/0001-gateway-actuator-isolation.md.
+  server:
+    port: 8081
+  endpoints:
+    web:
+      exposure:
+        # DO NOT re-add `gateway` here. The endpoint exposes the full route table
+        # including downstream URIs and per-route filter chains. See
+        # docs/decisions/0001-gateway-actuator-isolation.md.
+        include: health,info
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name:-},%X{requestId:-},%X{userId:-}]"
