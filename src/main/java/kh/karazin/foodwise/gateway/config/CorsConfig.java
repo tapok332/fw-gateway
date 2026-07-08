@@ -17,7 +17,9 @@ public class CorsConfig {
             @Value("${cors.allowed-origins:http://localhost:3000}") String allowedOrigins) {
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowedOriginPatterns(List.of(allowedOrigins.split(",")));
-        config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
+        // QUERY (draft-ietf-httpbis-safe-method-w-body) backs the body-carrying
+        // store search; without it the browser preflight blocks the request.
+        config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "QUERY"));
         config.setAllowedHeaders(List.of("*"));
         config.setAllowCredentials(true);
 
